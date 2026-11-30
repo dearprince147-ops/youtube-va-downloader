@@ -1,19 +1,23 @@
-# ▶ YouTube Downloader — Terminal UI  `v4.1`
+# ▶ YouTube Downloader — Terminal UI  `v4.3`
 
 A production-ready terminal UI for downloading **videos and audio** from YouTube.
 Built on [yt-dlp](https://github.com/yt-dlp/yt-dlp) + [Rich](https://github.com/Textualize/rich).
 
 Works on **Android (Termux), Linux, macOS, and Windows 10/11**.
 
-> **What's new in v4.1** — failures are now explained in plain English with a
-> suggested fix, and saved to `failed_links.txt` for an easy retry. *Best available*
-> is no longer capped at 1080p (1440p/2160p now reachable), batch mode can target
-> 30/60fps, pasted links report duplicates and non-links, and same-titled videos no
-> longer overwrite each other.
+> **What's new in v4.3** — quality selection now uses yt-dlp's native
+> `res:N` / `fps:N` sort limits: exact resolution and fps when available,
+> otherwise the best quality below it. Shorts/portrait videos are measured by
+> their smaller side, so a 1080×1920 Short reads as **1080p**, not 1920p.
+> Previews are fetched **once** and reused for the download; a 5-minute cache
+> makes going Back and re-entering a link instant, and anonymous fetches use
+> the faster `visionos` client with automatic fallback. Fractional rates
+> (23.976 / 29.97 / 59.94) stay exact, and a rejected stream shows an honest
+> “Refreshing stream link…” label.
 
 ```
 ══════════════════════════════════════════════════════════════
-▶  YouTube Downloader — Termux / Desktop  (Production v4.1)
+▶  YouTube Downloader — Termux / Desktop  (Production v4.3)
 ══════════════════════════════════════════════════════════════
 ```
 
@@ -22,7 +26,8 @@ Works on **Android (Termux), Linux, macOS, and Windows 10/11**.
 ## Features
 
 - **Clear failure reports** — every error gets a plain-English headline and a suggested fix, and failed links are saved to `failed_links.txt` so you can retry them later.
-- **Quality fix** — *Best available* is no longer capped at 1080p (H.264 is only a tie-breaker), so 1440p/2160p downloads are reachable. Batch mode also offers 720p/1080p at 30 or 60fps.
+- **Fast, one-fetch previews** — metadata is extracted once and reused for the download. A 5-minute cache makes Back/re-entry instant, and anonymous runs use the faster `visionos` client with automatic fallback.
+- **Accurate quality selection** — native `res` / `fps` caps pick the exact quality when available, otherwise the best one below it. *Best available* is no longer capped at 1080p, and Shorts are labelled correctly (1080p, not 1920p).
 - **Smart link handling** — pasting text reports anything that isn't a link and any duplicates, and a video already inside a pasted playlist is skipped instead of downloaded twice.
 - **No silent overwrites** — two different videos with the same title are saved with their video ID in the filename.
 - **Honest playlists** — private/deleted playlist entries are counted and reported instead of being mistaken for "already downloaded".

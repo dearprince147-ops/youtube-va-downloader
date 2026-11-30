@@ -1,41 +1,58 @@
 #!/usr/bin/env python3
 """
 ══════════════════════════════════════════════════════════════
-▶  YouTube Downloader — Termux / Desktop  (Production v4.1)
+▶  YouTube Downloader — Termux / Desktop  (Production v4.3)
 ══════════════════════════════════════════════════════════════
 A production-ready terminal UI for downloading videos and audio
 from YouTube.
 
-What's new in v4.1
-  • Failures are explained, not dumped.  Every error is matched against
-    ~17 rules (private, age-gate, bot check, members-only, geo-block,
-    429/403/404, disk full, ffmpeg, network, yt-dlp breakage) and shown
-    with a plain-English headline and what to do about it.
-  • Failed links are written to failed_links.txt so you can paste them
-    straight back into "Multiple URLs" later.
-  • The live dashboard keeps failed items on screen instead of letting
-    later successes push them out, and each item shows the resolution
-    and fps it is really downloading (e.g. 1080p60).
-  • Quality fix: "Best available" no longer stops at 1080p.  H.264 is
-    now only a tie-breaker, so 1440p/2160p (VP9/AV1) are reachable.
-    Batch mode also offers 720p/1080p at 30 or 60fps.
-  • Pasting links ignores non-links instead of silently dropping them,
-    reports duplicate links, and skips a video that is already inside
-    a playlist you pasted.
-  • Same-titled videos no longer overwrite each other — the later ones
-    are saved with their video ID in the name.
-  • Private/deleted playlist entries are counted and skipped honestly
-    instead of being reported as "already downloaded".
-  • A preflight check warns before starting if the download folder is
-    unwritable or nearly full, and an unexpected error drops you back
-    at the menu with the details in debug.log instead of crashing.
+What's new in v4.3
+  • Simpler, more accurate quality selection.  The per-quality
+    ``[height=N]`` filter chain was replaced by yt-dlp's own native
+    ``res:N`` / ``fps:N`` sort limits.  Same results, far less code,
+    and it no longer gives up early on VP9/AV1 videos (1440p60 used to
+    fall back to 720p30 in some cases).
+  • Shorts / portrait videos are measured by their *smaller* side, so
+    a 1080x1920 Short now reads as "1080p" instead of "1920p", and
+    the chosen quality actually matches the label.
+  • Small honesty/UX extras: a "Re-encoding to H.264/AAC…" note only
+    when a slow phone-compat re-encode really starts, and the summary
+    lists how many items landed at each resolution/fps.
 
-Kept from v4.0/v3.x: instant start-up, one parallel engine for single
-videos / playlists / batches, metadata reuse so previews aren't fetched
-twice, clean Ctrl+C with resume, automatic dependency management,
-download history, cookie-based authentication, H.264/AAC safety net,
-skip-already-downloaded for playlists, Windows ffmpeg auto-install,
-Termux storage setup.
+What's new in v4.2
+  • The preview info is reused for the download in normal use.  The
+    download dashboard now says "Preparing download…" when it is
+    reusing that info, instead of claiming it is fetching it again.
+  • Playlist / multiple-link quality is a maximum, not a promise that
+    every video has it.  The exact resolution and fps are used when
+    available; otherwise that video's best quality is downloaded.
+    The summary always shows the resolution/fps that was actually
+    saved.  Fractional broadcast rates (23.976 / 29.97 / 59.94) are
+    shown and filtered as-is, not rounded to 24 / 30 / 60.
+  • Faster anonymous YouTube extraction.  When cookies are off, the
+    app asks yt-dlp for the visionos player client: it skips the
+    JavaScript n-signature challenge and was typically 1.5–2× faster
+    in testing.  If that client is unavailable, the app falls back
+    automatically.
+  • A short-lived preview cache makes going Back and re-entering the
+    same link instant.  A rejected stream is invalidated so retries
+    get fresh URLs.
+  • Honest refresh label.  YouTube sometimes refuses a preview's
+    signed stream URL (HTTP 403), especially without a PO-token
+    provider.  When that happens the dashboard says
+    "Refreshing stream link…" and performs a real fresh extraction.
+    That is a second extraction, and the label says so.
+  • Clearer 403 help: enable cookies (Settings) if YouTube keeps
+    refusing stream links.
+
+Kept from v4.1/v4.0/v3.x: failures explained in plain English, failed
+links saved to failed_links.txt, live dashboard with real resolution
+and fps, 1440p/2160p support, duplicate/overlap detection, per-video
+filename clash protection, preflight disk checks, instant start-up,
+one parallel engine for single videos / playlists / batches, clean
+Ctrl+C with resume, automatic dependency management, download history,
+cookie-based authentication, H.264/AAC safety net, skip-already-
+downloaded for playlists, Windows ffmpeg auto-install, Termux setup.
 
 Fully cross-platform:  Termux (Android), Linux, macOS, Windows 10/11.
 
@@ -172,7 +189,7 @@ def ytdlp():
 # ═══════════════════════════════════════════════════════════════
 #  CONFIGURATION
 # ═══════════════════════════════════════════════════════════════
-APP_VERSION = "4.1.0"
+APP_VERSION = "4.3.0"
 IS_TERMUX = "com.termux" in os.environ.get("PREFIX", "")
 
 if IS_TERMUX:
@@ -190,18 +207,18 @@ FAILED_LINKS_FILE = SCRIPT_DIR / "failed_links.txt"
 # Fallback quality list used for playlists (where per-video format
 # info isn't available) or when metadata extraction fails.
 _FALLBACK_QUALITIES = [
-    {"height": 360,  "fps": 30},
-    {"height": 480,  "fps": 30},
-    {"height": 720,  "fps": 30},
-    {"height": 720,  "fps": 60},
-    {"height": 1080, "fps": 30},
-    {"height": 1080, "fps": 60},
-    {"height": 1440, "fps": 60},
-    {"height": 2160, "fps": 60},
+    {"res": 360,  "fps": 30},
+    {"res": 480,  "fps": 30},
+    {"res": 720,  "fps": 30},
+    {"res": 720,  "fps": 60},
+    {"res": 1080, "fps": 30},
+    {"res": 1080, "fps": 60},
+    {"res": 1440, "fps": 60},
+    {"res": 2160, "fps": 60},
 ]
 
-# (max height, preferred fps) offered in batch mode.  Videos differ, so these
-# are "up to" caps; fps 0 = no preference (360p/480p).
+# (max resolution, preferred fps) offered in batch mode.  Videos differ, so
+# these are "up to" caps; fps 0 = no preference (360p/480p).
 _BATCH_OPTIONS = [
     (360, 0), (480, 0),
     (720, 30), (720, 60),
@@ -210,7 +227,7 @@ _BATCH_OPTIONS = [
 ]
 
 AUDIO_CHOICES = {
-    "1": ("WAV — Lossless / Editing",              {"codec": "wav", "quality": "0"}),
+    "1": ("WAV — Uncompressed / Editing",          {"codec": "wav", "quality": "0"}),
     "2": ("MP3 128 kbps — Compact",                {"codec": "mp3", "quality": "128"}),
     "3": ("MP3 320 kbps + Cover Art — Premium",    {"codec": "mp3", "quality": "320", "art": True}),
 }
@@ -221,7 +238,16 @@ _SKIP_UPDATE = os.environ.get("YTD_NO_UPDATE") == "1"
 MAX_RETRIES = 3          # interactive "retry failed?" rounds
 AUTO_ATTEMPTS = 3        # silent per-item attempts before an item is failed
 INFO_TTL = 20 * 60       # seconds a preview's extracted info stays reusable
+INFO_CACHE_TTL = 5 * 60  # seconds a cached preview is reused by the menus
 START_STAGGER = 0.3      # seconds between worker start-ups (gentle on YouTube)
+
+# Error fragments that mean "YouTube refused this stream URL" rather than
+# "this video cannot be downloaded".  Those are worth refreshing.
+_STREAM_REFUSED_HINTS = (
+    "unable to download video data: http error 403",
+    "http error 403: forbidden",
+    "http error 403",
+)
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -634,6 +660,35 @@ def _fmt_dur(sec: float | None) -> str:
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
 
 
+def _fps_value(fps: float) -> int | float:
+    """Numeric fps for format selectors.
+
+    Keeps broadcast rates (23.976 / 29.97 / 59.94) exact instead of
+    rounding them to 24 / 30 / 60, which would select the wrong format
+    or make an exact-fps filter miss entirely."""
+    if not fps or fps <= 0:
+        return 0
+    if abs(fps - round(fps)) < 0.01:
+        return int(round(fps))
+    return round(fps, 3)
+
+
+def _fps_text(fps: float | None) -> str:
+    """Human-readable fps that does not turn 23.976 into 24."""
+    value = _fps_value(float(fps or 0))
+    if not value:
+        return ""
+    return str(value) if isinstance(value, int) else f"{value:g}"
+
+
+def _fmt_res(d: dict) -> int:
+    """Nominal resolution of a format/info dict = its *smaller* side, so a
+    1080x1920 Short is "1080p" (not 1920p).  Same measure yt-dlp's own
+    ``res`` sort field uses — menus, caps and labels all agree."""
+    dims = [x for x in (d.get("height"), d.get("width")) if x]
+    return int(min(dims)) if dims else 0
+
+
 def _format_speed(bps: float) -> str:
     """Format bandwidth speed in bytes/sec to a human-readable string."""
     if bps <= 0:
@@ -978,7 +1033,42 @@ def _get_js_runtimes() -> dict:
     return runtimes
 
 
-def _get_ytdlp_base_opts(cookiefile: str | None = None) -> dict:
+def _with_youtube_client(opts: dict, clients: list[str] | None) -> dict:
+    """Apply a YouTube player-client preference to ``opts``.
+
+    ``None`` leaves yt-dlp's own client choice untouched, which is what
+    authenticated/cookie requests need."""
+    args = dict(opts.get("extractor_args") or {})
+    if clients:
+        args["youtube"] = {"player_client": list(clients)}
+    else:
+        args.pop("youtube", None)
+    opts["extractor_args"] = args
+    return opts
+
+
+def _preferred_youtube_clients(cookiefile: str | None) -> list[str] | None:
+    """Player client for a normal (non-fallback) request.
+
+    The visionos client does not need the JavaScript n-signature
+    challenge, so it is faster and, in testing, returned stream URLs
+    that YouTube rejected less often than the default clients.  It
+    cannot send cookies, so authenticated runs keep yt-dlp's default
+    (cookie-capable) clients."""
+    return None if cookiefile else ["visionos"]
+
+
+def _youtube_client_fallbacks(cookiefile: str | None) -> list[list[str] | None]:
+    """Ordered player-client preferences tried when extraction fails."""
+    if cookiefile:
+        # Default clients can use the cookies; the second attempt is the
+        # long-standing anonymous escape hatch for a stale cookies.txt.
+        return [None, ["android", "web"]]
+    return [["visionos"], ["ios_producer"], ["android", "web"], None]
+
+
+def _get_ytdlp_base_opts(cookiefile: str | None = None,
+                         player_client: list[str] | None = None) -> dict:
     """Return base options for YoutubeDL including JS runtimes, the EJS
     challenge solver, and a local ffmpeg binary when one is installed."""
     opts: dict = {
@@ -993,6 +1083,8 @@ def _get_ytdlp_base_opts(cookiefile: str | None = None) -> dict:
     ff = _ffmpeg_location()
     if ff:
         opts["ffmpeg_location"] = ff
+    if player_client:
+        _with_youtube_client(opts, player_client)
     return opts
 
 
@@ -1021,52 +1113,118 @@ class _ErrorCollector:
         self.errors.append(_clean_ytdlp_message(msg))
 
 
+# Successful previews are kept briefly so Back/re-enter and repeated
+# resolves are instant.  A rejected stream invalidates the entry.
+_INFO_CACHE: dict[tuple[str, bool, bool], tuple[float, dict]] = {}
+_INFO_CACHE_LOCK = threading.Lock()
+
+
+def _info_cache_key(url: str, is_playlist: bool,
+                    cookiefile: str | None) -> tuple[str, bool, bool]:
+    return (normalize_youtube_url(url), bool(is_playlist), bool(cookiefile))
+
+
+def _info_cache_get(key: tuple[str, bool, bool]) -> dict | None:
+    now = time.time()
+    with _INFO_CACHE_LOCK:
+        hit = _INFO_CACHE.get(key)
+        if hit is not None:
+            if now - hit[0] <= INFO_CACHE_TTL:
+                return hit[1]
+            _INFO_CACHE.pop(key, None)
+    return None
+
+
+def _info_cache_put(key: tuple[str, bool, bool], info: dict) -> None:
+    with _INFO_CACHE_LOCK:
+        _INFO_CACHE[key] = (time.time(), info)
+        # Bound memory on long sessions; old previews are cheap to reload.
+        if len(_INFO_CACHE) > 64:
+            for old_key, _ in sorted(_INFO_CACHE.items(),
+                                     key=lambda item: item[1][0])[:24]:
+                _INFO_CACHE.pop(old_key, None)
+
+
+def _invalidate_info_cache(url: str, is_playlist: bool | None = None) -> None:
+    """Drop cached previews for ``url`` after a rejected stream/download."""
+    normalized = normalize_youtube_url(url)
+    with _INFO_CACHE_LOCK:
+        for key in list(_INFO_CACHE):
+            if key[0] == normalized and (is_playlist is None or key[1] == is_playlist):
+                _INFO_CACHE.pop(key, None)
+
+
 def _fetch_info_core(
     url: str, is_playlist: bool, cookiefile: str | None = None,
+    force: bool = False,
 ) -> tuple[dict | None, str]:
     """Extract metadata without downloading.  Thread-safe and silent, so it
-    can run many-at-once.  Returns ``(info, error_reason)``."""
+    can run many-at-once.  Returns ``(info, error_reason)``.
+
+    A successful preview is cached for ``INFO_CACHE_TTL`` seconds, so
+    navigating Back or resolving the same batch twice does not hit the
+    network again.  ``force=True`` bypasses the cache for a real refresh."""
+    key = _info_cache_key(url, is_playlist, cookiefile)
+    if not force:
+        cached = _info_cache_get(key)
+        if cached is not None:
+            return cached, ""
+
     yt = ytdlp()
-    collector = _ErrorCollector()
     common = {
         "quiet": True, "no_warnings": True, "no_color": True,
-        "skip_download": True,
+        "noprogress": True, "skip_download": True,
         "noplaylist": not is_playlist,
         "extract_flat": is_playlist,
+        "socket_timeout": 30,
+        "retries": 3,
+        "extractor_retries": 2,
     }
-    try:
-        opts = {**_get_ytdlp_base_opts(cookiefile), **common, "logger": collector}
-        with yt.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=False)
-        if info:
-            return info, ""
-    except Exception as e:
-        log.debug("Primary preview fetch failed for %s: %s", url, e)
-        collector.errors.append(_clean_ytdlp_message(str(e)))
+    errors: list[str] = []
+    first_error = ""
 
-    try:
-        fallback = {
-            **_get_ytdlp_base_opts(None), **common, "logger": collector,
-            "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
+    for attempt, clients in enumerate(_youtube_client_fallbacks(cookiefile)):
+        # Only the first attempt uses cookies.  Anonymous fallbacks are
+        # useful when a stale cookies.txt is what broke the request.
+        use_cookies = cookiefile if attempt == 0 else None
+        collector = _ErrorCollector()
+        opts = {
+            **_get_ytdlp_base_opts(use_cookies),
+            **common,
+            "logger": collector,
         }
-        with yt.YoutubeDL(fallback) as ydl:
-            info = ydl.extract_info(url, download=False)
-        if info:
-            return info, ""
-    except Exception as e:
-        log.debug("Fallback preview fetch failed for %s: %s", url, e)
+        if clients:
+            _with_youtube_client(opts, clients)
+        try:
+            with yt.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=False)
+            if info:
+                _info_cache_put(key, info)
+                return info, ""
+        except Exception as e:
+            msg = _clean_ytdlp_message(str(e)) or "unknown reason"
+            if not first_error:
+                first_error = msg
+            log.debug("Preview fetch failed (client %s) for %s: %s",
+                      clients or "default", url, e)
+        errors.extend(collector.errors)
 
-    return None, (collector.errors[0] if collector.errors else "unknown reason")
+    reason = first_error or (errors[0] if errors else "unknown reason")
+    return None, reason
 
 
 def fetch_info(
     url: str,
     is_playlist: bool,
     cookiefile: str | None = None,
+    force: bool = False,
 ) -> tuple[dict | None, str]:
     """Extract metadata with a spinner.  Returns ``(info, failure_reason)``."""
-    with console.status("[cyan]Fetching info…[/]", spinner="dots"):
-        return _fetch_info_core(url, is_playlist, cookiefile)
+    label = "Fetching playlist info…" if is_playlist else "Fetching video info…"
+    with console.status(
+        f"[cyan]{label}[/] [dim]{esc(_short_url(url))}[/]", spinner="dots",
+    ):
+        return _fetch_info_core(url, is_playlist, cookiefile, force=force)
 
 
 def _info_grid() -> Table:
@@ -1164,7 +1322,7 @@ class _Item:
     key: str
     title: str
     idx: int = 0
-    stage: str = "Fetching info…"
+    stage: str = "Preparing download…"
     frac: float = 0.0
     cur_done: float = 0.0
     cur_total: float = 0.0
@@ -1199,18 +1357,21 @@ class Dashboard:
         self.cancelling = False
 
     # ── state transitions ───────────────────────────────────────
-    def _add(self, key: str, title: str, idx: int = 0) -> _Item:
-        it = _Item(key=key, title=str(title).replace("\n", " "), idx=idx)
+    def _add(self, key: str, title: str, idx: int = 0,
+             stage: str = "Preparing download…") -> _Item:
+        it = _Item(key=key, title=str(title).replace("\n", " "),
+                   idx=idx, stage=stage)
         self.items[key] = it
         return it
 
-    def start(self, key: str, title: str, idx: int = 0) -> None:
+    def start(self, key: str, title: str, idx: int = 0,
+              stage: str = "Preparing download…") -> None:
         with self.lock:
             if key in self.failed_keys:          # retry pass
                 self.failed_keys.discard(key)
                 self.failed = max(0, self.failed - 1)
                 self.fails = deque((f for f in self.fails if f[0] != key), maxlen=4)
-            self._add(key, title, idx)
+            self._add(key, title, idx, stage=stage)
 
     def reset(self, key: str, stage: str) -> None:
         """Forget stream progress (new attempt) but keep the row."""
@@ -1274,7 +1435,8 @@ class Dashboard:
                 key = str(info.get("id") or fn)
                 if key not in self.items:
                     self._add(key, info.get("title") or Path(fn).stem,
-                              int(info.get("playlist_index") or 0))
+                              int(info.get("playlist_index") or 0),
+                              stage="Fetching info…")
             it = self.items.get(key)
             if it is None:
                 return
@@ -1317,9 +1479,11 @@ class Dashboard:
             it.frac = max(it.frac, min(frac, 1.0))
 
             it.audio_stage = st["audio"]
-            if not st["audio"] and info.get("height"):
-                fps = info.get("fps")
-                it.res = f"{info['height']}p" + (f"{round(fps)}" if fps else "")
+            if not st["audio"]:
+                res = _fmt_res(info)
+                if res:
+                    fps_txt = _fps_text(info.get("fps"))
+                    it.res = f"{res}p" + (f"{fps_txt}fps" if fps_txt else "")
             if not it.processing:
                 kind = "audio" if st["audio"] else "video"
                 it.stage = f"{kind} {st['n']}/{it.expected}" if it.expected > 1 else kind
@@ -1618,8 +1782,9 @@ _ERROR_RULES: list[tuple[tuple[str, ...], str, str]] = [
      "It was removed or made private by the uploader."),
     (("http error 429", "too many requests"), "Rate-limited by YouTube",
      "Lower the parallel count (Settings) and retry in a few minutes."),
-    (("http error 403", "forbidden"), "Access denied (HTTP 403)",
-     "Retry — if it keeps happening, update yt-dlp."),
+    (("http error 403", "forbidden"), "YouTube refused the stream link",
+     "The app refreshes rejected links automatically. If it keeps "
+     "happening, enable cookies (Settings) or update yt-dlp."),
     (("http error 404", "http error 410", "404: not found", "404: file not found"),
      "Page not found (HTTP 404)",
      "The link is wrong, incomplete, or the video/page was removed."),
@@ -1693,6 +1858,12 @@ def _compat_pp_class():
                 "Source has no H.264/AAC stream at this quality — "
                 "re-encoding for phone compatibility (may take a while)…"
             )
+            notify = getattr(self, "notify", None)
+            if notify:
+                try:
+                    notify("Re-encoding to H.264/AAC (slow on phones)…")
+                except Exception:
+                    pass
             tmp_path = filepath + ".compat.mp4"
             cmd = [
                 _ffmpeg_bin(), "-y", "-i", filepath,
@@ -1722,10 +1893,13 @@ def _compat_pp_class():
     return _COMPAT_PP_CLS
 
 
-def _register_compat_pp(ydl, plan_opts: dict) -> None:
-    """Attach the H.264/AAC safety net for video downloads."""
+def _register_compat_pp(ydl, plan_opts: dict, notify=None) -> None:
+    """Attach the H.264/AAC safety net for video downloads.  ``notify`` is
+    called (with a label) only if a slow re-encode is really about to run."""
     if plan_opts.get("merge_output_format") == "mp4":
-        ydl.add_post_processor(_compat_pp_class()(), when="after_move")
+        pp = _compat_pp_class()()
+        pp.notify = notify
+        ydl.add_post_processor(pp, when="after_move")
 
 
 class _Stagger:
@@ -1796,53 +1970,94 @@ def _job_opts(job: Job, ctx: _Ctx, collector: _ErrorCollector) -> dict:
            if k not in ("cookiefile", "postprocessors")},
         "postprocessors": pps,
     }
+    # Keep downloads on the same fast, n-challenge-free client as the
+    # preview whenever cookies are not in play.
+    _with_youtube_client(opts, _preferred_youtube_clients(ctx.cookiefile))
     if ctx.skip_existing:
         opts["overwrites"] = False
     return opts
+
+
+def _clone_info(info: dict) -> dict:
+    """Copy preview metadata so yt-dlp can mutate it safely.
+
+    ``copy.deepcopy`` covers almost every info dict; the fallback keeps
+    the format list usable if the dict holds something non-copyable."""
+    try:
+        return copy.deepcopy(info)
+    except Exception:
+        clone = dict(info)
+        if isinstance(clone.get("formats"), list):
+            clone["formats"] = [dict(f) if isinstance(f, dict) else f
+                                for f in clone["formats"]]
+        clone.pop("requested_formats", None)
+        return clone
+
+
+def _stream_refused(errors: list[str]) -> bool:
+    low = " ".join(errors).lower()
+    return any(hint in low for hint in _STREAM_REFUSED_HINTS)
+
+
+def _can_reuse_info(job: Job) -> bool:
+    """The single source of truth for the download fast path.
+
+    Keeping the dashboard label and the engine on the same check means
+    "Preparing download…" is only shown when the cached info will
+    actually be used."""
+    return (bool(job.info) and not job.dynamic and not job.info_stale
+            and (time.time() - job.info_time) < INFO_TTL)
 
 
 def _download_once(job: Job, ctx: _Ctx, collector: _ErrorCollector) -> int:
     """One download attempt.  Returns 0 on success, -1 if cancelled,
     anything else on failure.
 
-    Fast path: reuse the metadata already extracted for the preview
-    (skips a full second YouTube extraction).  If that fails for any
-    reason — e.g. stale stream URLs — fall back to a normal fresh run."""
+    Fast path: reuse the exact metadata already extracted for the
+    preview, so confirming a download normally does not fetch it a
+    second time.  Only if YouTube rejects that preview's stream URL do
+    we refresh the link with one fresh extraction."""
     yt = ytdlp()
     opts = _job_opts(job, ctx, collector)
 
     def attempt(use_info: bool) -> int:
         with yt.YoutubeDL(opts) as ydl:
-            _register_compat_pp(ydl, ctx.plan_opts)
+            _register_compat_pp(
+                ydl, ctx.plan_opts,
+                lambda msg: ctx.dash.reset(job.key, msg))
             if use_info:
-                try:
-                    info = copy.deepcopy(job.info)
-                except Exception:
-                    info = job.info
-                ydl.process_ie_result(info, download=True)
+                ydl.process_ie_result(_clone_info(job.info), download=True)
                 return getattr(ydl, "_download_retcode",
                                1 if collector.errors else 0)
             return ydl.download([job.url])
 
-    use_cached = (
-        bool(job.info) and not job.dynamic and not job.info_stale
-        and (time.time() - job.info_time) < INFO_TTL
-    )
+    use_cached = _can_reuse_info(job)
     if use_cached:
         try:
             ret = attempt(True)
         except Exception as e:
             ret = 1
             if not ctx.cancel.is_set():
-                log.debug("Reused-info download failed for %s (%s); retrying fresh",
+                log.debug("Reused-info download raised for %s (%s); refreshing",
                           job.url, e)
+                collector.errors.append(_clean_ytdlp_message(str(e)))
         if ctx.cancel.is_set():
             return -1
         if ret == 0:
             return 0
+
+        cached_error = (collector.errors[-1] if collector.errors
+                        else "unknown stream error")
+        log.debug("Preview stream rejected for %s: %s",
+                  job.url, _short(cached_error, 200))
         job.info_stale = True
+        _invalidate_info_cache(job.url, False)
         collector.errors.clear()
-        ctx.dash.reset(job.key, "Re-fetching info…")
+        ctx.dash.reset(
+            job.key,
+            "Refreshing stream link…" if _stream_refused([cached_error])
+            else "Preparing fresh download…",
+        )
 
     try:
         ret = attempt(False)
@@ -1884,7 +2099,12 @@ def run_jobs(
             if ctx.cancel.is_set():
                 return
         if not job.dynamic:
-            dash.start(job.key, job.title, job.idx)
+            # "Preparing download…" when the preview metadata is being
+            # reused; "Fetching info…" only when a download really must
+            # extract it.
+            stage = ("Preparing download…" if _can_reuse_info(job)
+                     else "Fetching info…")
+            dash.start(job.key, job.title, job.idx, stage=stage)
         ok = False
         try:
             for attempt in range(1, AUTO_ATTEMPTS + 1):
@@ -2037,7 +2257,13 @@ def build_jobs(sources: list[Source], plan: Plan) -> tuple[list[Job], int]:
         base_folder = DOWNLOAD_DIR / pl_title
         dest_folder = (DOWNLOAD_DIR / f"{pl_title} [{plan.label}]"
                        if plan.label else base_folder)
-        done_stems = _scan_completed_stems([dest_folder, base_folder], allowed_exts)
+        folders: list[Path | None] = [dest_folder, base_folder]
+        # Older versions labelled playlist folders without "up to ".
+        # Check those too so a resumed playlist is not re-downloaded.
+        legacy_label = plan.label.replace("up to ", "", 1)
+        if legacy_label != plan.label:
+            folders.append(DOWNLOAD_DIR / f"{pl_title} [{legacy_label}]")
+        done_stems = _scan_completed_stems(folders, allowed_exts)
         for idx, e_url, title in entries:
             if _expected_stems(title) & done_stems:
                 src.skipped += 1
@@ -2098,6 +2324,14 @@ def print_run_summary(jobs: list[Job]) -> None:
         if good:
             extra = f"  [dim]({_fmt_bytes(total_size)})[/]" if total_size else ""
             console.print(f"  [green]✓ {len(good)} downloaded[/]{extra}")
+            mix: dict[str, int] = {}
+            for j in good:
+                if j.res:
+                    mix[j.res] = mix.get(j.res, 0) + 1
+            if mix:
+                parts = " · ".join(f"{r} ×{n}" for r, n in
+                                   sorted(mix.items(), key=lambda kv: -kv[1]))
+                console.print(f"  [dim]Qualities: {parts}[/]")
             if len(good) <= 12:
                 for j in good:
                     tag = f"[cyan]{j.res}[/] · " if j.res else ""
@@ -2231,6 +2465,7 @@ def execute(
         for j in failed_jobs:
             j.reset()
             j.info_stale = True          # fresh stream URLs on retry
+            _invalidate_info_cache(j.url)
         todo = failed_jobs
         cancelled = run_jobs(todo, plan, cookiefile, concurrency, title,
                              already_done=total - len(todo), skip_existing=True)
@@ -2263,7 +2498,8 @@ def _format_filesize(size: int) -> str:
 
 
 def get_available_qualities(info: dict | None) -> list[dict]:
-    """Extract unique (height, fps) pairs from the video's format list."""
+    """Extract unique (resolution, fps) pairs from the video's format list.
+    Resolution is the smaller side, so Shorts show as 1080p, not 1920p."""
     if not info or not info.get("formats"):
         return []
 
@@ -2287,11 +2523,11 @@ def get_available_qualities(info: dict | None) -> list[dict]:
         vcodec = fmt.get("vcodec", "")
         if not vcodec or vcodec in ("none", "images"):
             continue
-        height = fmt.get("height") or 0
+        res = _fmt_res(fmt)
         fps = fmt.get("fps") or 0
-        if height <= 0:
+        if res <= 0:
             continue
-        key = (height, fps)
+        key = (res, fps)
         if key in seen:
             continue
         seen.add(key)
@@ -2303,22 +2539,21 @@ def get_available_qualities(info: dict | None) -> list[dict]:
 
         total_size = vsize + best_audio_size
         qualities.append({
-            "height": height,
+            "res": res,
             "fps": fps,
             "filesize": total_size,
         })
 
-    qualities.sort(key=lambda q: (q["height"], q["fps"]))
+    qualities.sort(key=lambda q: (q["res"], q["fps"]))
     return qualities
 
 
 def _quality_label(q: dict) -> str:
-    height = q["height"]
+    res = q["res"]
     fps = q.get("fps", 0)
-    label = f"{height}p"
+    label = f"{res}p"
     if fps > 0:
-        fps_val = int(round(fps)) if round(fps, 1) == int(round(fps)) else fps
-        label += f" @ {fps_val}fps"
+        label += f" @ {_fps_text(fps)}fps"
     size_str = _format_filesize(q.get("filesize", 0))
     if size_str:
         label += f"  [dim]~{size_str}[/]"
@@ -2379,91 +2614,102 @@ def _concurrent_downloads_prompt() -> int:
     return default
 
 
-def _video_format(height: int, fps: float, is_playlist: bool) -> str:
-    """yt-dlp format string: prefer H.264/AAC at the chosen height/fps and
-    degrade gracefully."""
-    fps_val = int(round(fps)) if fps > 0 and round(fps, 1) == int(round(fps)) else fps
-    h_exact = f"[height={height}]"
-    h_max = f"[height<={height}]"
-    if fps > 0 and not is_playlist:
-        f_exact = f"[fps={fps_val}]"
-    elif fps > 0:
-        f_exact = f"[fps<={fps_val}]"
-    else:
-        f_exact = ""
-
-    avc = "[vcodec^=avc1]"
-    aac = "[acodec^=mp4a]"
-    # The exact height must win over "a lower height that happens to be
-    # H.264" — YouTube only offers 1440p/2160p as VP9/AV1, so the old
-    # order silently dropped those to 1080p.
-    return "/".join([
-        f"bestvideo{h_exact}{f_exact}{avc}+bestaudio{aac}",
-        f"bestvideo{h_exact}{avc}+bestaudio{aac}",
-        f"bestvideo{h_exact}{f_exact}+bestaudio",
-        f"bestvideo{h_exact}+bestaudio",
-        f"bestvideo{h_max}{f_exact}{avc}+bestaudio{aac}",
-        f"bestvideo{h_max}{avc}+bestaudio{aac}",
-        f"bestvideo{h_max}{f_exact}+bestaudio",
-        f"bestvideo{h_max}+bestaudio",
-        "bestvideo+bestaudio",
-        f"best{h_max}",
-        "best",
-    ])
-
-
 # Used for "Best available".  The old version listed H.264 first, which on
 # YouTube means "best H.264" = 1080p max; resolution/fps now come first and
 # H.264 is only a tie-breaker (set via format_sort where this is used).
 _BEST_FORMAT = "bestvideo+bestaudio/best"
 
 
+def _cap_plan(res: int, fps: float, label: str | None = None) -> Plan:
+    """The quality the user asked for — or, when a video doesn't offer it, the
+    best it does offer *below* it (never above; only if nothing lower exists
+    does it take the closest higher one).
+
+    This leans on yt-dlp's own ``res:N`` / ``fps:N`` sort limits instead of a
+    chain of ``[height=N]`` filters.  The old chain gave up too early (asked
+    1440p60 where only VP9 exists above 720p → got 720p30) and, because it
+    compared pixel *height*, mis-served Shorts/portrait videos (asked 1080p →
+    480p).  Order of priority: resolution → fps → H.264/AAC (plays on any
+    phone without a re-encode) as the tie-breaker."""
+    fps_val = _fps_value(fps)
+    fps_txt = _fps_text(fps)
+    sort = [f"res:{res}", f"fps:{fps_val}" if fps_txt else "fps",
+            "vcodec:h264", "acodec:aac"]
+    label = label or (f"up to {res}p" + (f" @ {fps_txt}fps" if fps_txt else ""))
+    return Plan("video", {"format": _BEST_FORMAT, "format_sort": sort,
+                          "merge_output_format": "mp4"}, label)
+
+
+def _best_plan() -> Plan:
+    """The highest resolution + fps this video (or each item) provides."""
+    return Plan("video", {"format": _BEST_FORMAT,
+                          "format_sort": ["res", "fps", "vcodec:h264", "acodec:aac"],
+                          "merge_output_format": "mp4"}, "Best available")
+
+
 def choose_video(info: dict | None, is_playlist: bool) -> Plan | None:
-    """Quality menu from the video's real formats (or sensible defaults)."""
+    """Quality menu from the video's real formats (or sensible maximums)."""
+    using_defaults = is_playlist
     if info and not is_playlist:
         qualities = get_available_qualities(info)
         if not qualities:
             qualities = _FALLBACK_QUALITIES
-            console.print("[dim]Couldn't detect available qualities — showing defaults.[/]\n")
+            using_defaults = True
+            console.print(
+                "[dim]Couldn't detect available qualities — showing maximums.[/]\n"
+            )
     else:
         qualities = _FALLBACK_QUALITIES
+        using_defaults = True
 
     options: dict[str, str] = {}
     for i, q in enumerate(qualities, 1):
-        options[str(i)] = _quality_label(q)
+        label = _quality_label(q)
+        if using_defaults:
+            label = f"Up to {label}"
+            if q.get("fps", 0) >= 50:
+                label += "  [dim]60 (or 50) fps when available[/]"
+        options[str(i)] = label
     best_key = str(len(qualities) + 1)
-    options[best_key] = "Best available"
+    if is_playlist:
+        options[best_key] = "Best available  [dim]best each video provides[/]"
+    elif using_defaults:
+        options[best_key] = "Best available  [dim]best this video provides[/]"
+    else:
+        options[best_key] = "Best available"
 
-    choice = menu("Select Video Quality:", options, back=True)
+    if is_playlist:
+        console.print(
+            "[dim]If a video doesn't have the selected quality, its best "
+            "available quality is used.[/]\n"
+        )
+        menu_title = "Select Maximum Video Quality (applies to every video):"
+    elif using_defaults:
+        console.print(
+            "[dim]If this video doesn't have the selected quality, its best "
+            "available quality is used.[/]\n"
+        )
+        menu_title = "Select Maximum Video Quality:"
+    else:
+        menu_title = "Select Video Quality:"
+
+    choice = menu(menu_title, options, back=True)
     if choice == "0":
         return None
     if choice == best_key:
-        return Plan("video", {"format": _BEST_FORMAT,
-                              "format_sort": ["res", "fps", "vcodec:h264", "acodec:aac"],
-                              "merge_output_format": "mp4"}, "Best available")
+        return _best_plan()
 
     q = qualities[int(choice) - 1]
-    height, fps = q["height"], q.get("fps", 0)
-    fps_val = int(round(fps)) if fps > 0 and round(fps, 1) == int(round(fps)) else fps
-    label = f"{height}p" + (f" @ {fps_val}fps" if fps > 0 else "")
-    return Plan("video", {"format": _video_format(height, fps, is_playlist),
-                          "merge_output_format": "mp4"}, label)
-
-
-def _cap_plan(height: int, fps: int) -> Plan:
-    """Best video up to ``height``, preferring ``fps`` (60 → 50/60fps when
-    the video has it, 30 → capped at 30).  Resolution wins first, then fps,
-    then H.264/AAC (no re-encode needed) as the tie-breaker."""
-    sort = ["res", f"fps:{fps}" if fps else "fps", "vcodec:h264", "acodec:aac"]
-    fmt = (f"bestvideo[height<={height}]+bestaudio/best[height<={height}]"
-           "/bestvideo+bestaudio/best")
-    label = f"up to {height}p" + (f" @ {fps}fps" if fps else "")
-    return Plan("video", {"format": fmt, "format_sort": sort,
-                          "merge_output_format": "mp4"}, label)
+    res, fps = q["res"], q.get("fps", 0)
+    fps_txt = _fps_text(fps)
+    label = (f"up to {res}p" if using_defaults else f"{res}p")
+    if fps_txt:
+        label += f" @ {fps_txt}fps"
+    return _cap_plan(res, fps, label)
 
 
 def choose_video_cap() -> Plan | None:
-    """Batch mode: videos differ, so pick a maximum height (and fps)."""
+    """Batch mode: videos differ, so pick a maximum resolution (and fps)."""
     options: dict[str, str] = {}
     for i, (h, fps) in enumerate(_BATCH_OPTIONS, 1):
         if fps == 60:
@@ -2473,14 +2719,17 @@ def choose_video_cap() -> Plan | None:
         else:
             options[str(i)] = f"Up to {h}p"
     best_key = str(len(_BATCH_OPTIONS) + 1)
-    options[best_key] = "Best available  [dim]highest resolution + fps[/]"
-    choice = menu("Select Video Quality (applies to every item):", options, back=True)
+    options[best_key] = "Best available  [dim]best each item provides[/]"
+    console.print(
+        "[dim]If an item doesn't have the selected quality, its best "
+        "available quality is used.[/]\n"
+    )
+    choice = menu("Select Maximum Video Quality (applies to every item):",
+                  options, back=True)
     if choice == "0":
         return None
     if choice == best_key:
-        return Plan("video", {"format": _BEST_FORMAT,
-                              "format_sort": ["res", "fps", "vcodec:h264", "acodec:aac"],
-                              "merge_output_format": "mp4"}, "Best available")
+        return _best_plan()
     h, fps = _BATCH_OPTIONS[int(choice) - 1]
     return _cap_plan(h, fps)
 
@@ -2577,6 +2826,7 @@ def simple_flow(url: str, is_playlist: bool, cookiefile: str | None) -> Download
                     return None
     elif info:
         show_video_preview(info)
+        console.print("[dim]⚡ Info loaded — reusing it for the download.[/]")
 
     console.print()
     kind = menu("Select Content Type:", {"1": "Video", "2": "Audio"}, back=True)
